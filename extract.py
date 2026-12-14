@@ -1,12 +1,4 @@
-"""Per-scan radius r = d(o, expmap0(z)) of a pretrained model, for every scan of the ADNI table (brlp/final.csv) or,
-with --dataset aibl, of AIBL (AIBL/final.csv); the training transform without its random parts (data.eval_transform).
-
-Writes <out_dir>/<dataset>_feats_<checkpoint name>.npz, one row per scan in table order: subject, date (dd/mm/yyyy),
-diagnosis (1 CN, 2 MCI, 3 AD), split, y1, y3 (the 1y / 3y columns), radius [N], z [N, 768]. AIBL is written in the
-ADNI conventions: date mm/dd/yyyy -> dd/mm/yyyy, diagnosis CN / MCI / AD -> 1 / 2 / 3, split 'aibl'.
-
-  python extract.py --data_dir <data> --checkpoint <run>/epoch_110.tar --out_dir <dir> [--dataset aibl]
-"""
+"""Radius r(x) = d(o, x) and embedding of every scan (ADNI, or AIBL with --dataset aibl) -> <dataset>_feats_*.npz."""
 import argparse
 import os
 
@@ -20,7 +12,7 @@ from lorentz import Lorentzv2
 from model import MERUViT3D, torch_setup
 
 parser = argparse.ArgumentParser()
-parser.add_argument('--data_dir', required=True, help='folder holding brlp/final.csv and AIBL/final.csv')
+parser.add_argument('--table', required=True, help='CSV of the scans (columns: README)')
 parser.add_argument('--checkpoint', required=True, help='epoch_<N>.tar written by train.py')
 parser.add_argument('--out_dir', required=True)
 parser.add_argument('--dataset', default='adni', choices=['adni', 'aibl'])
@@ -33,7 +25,7 @@ def main():
     torch_setup()
     device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
 
-    df = read_table(args.data_dir, args.dataset)
+    df = read_table(args.table)
     loader = DataLoader(Dataset(Scans(df['normalized_path']), eval_transform()), batch_size=args.batch_size,
                         shuffle=False, num_workers=args.num_workers)
     model = MERUViT3D().to(device)

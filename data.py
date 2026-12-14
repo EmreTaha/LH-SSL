@@ -1,8 +1,4 @@
-"""Tables, scans, training pairs and image transforms.
-
-Scans are the normalized.nii.gz output of the BrLP preprocessing (182 x 218 x 182 voxels at 1 mm).
-"""
-import os
+"""ADNI / AIBL tables, scans (turboprep output, 182 x 218 x 182 at 1 mm), visit pairs and transforms."""
 from itertools import combinations
 
 import monai.transforms as mt
@@ -16,15 +12,14 @@ from torch.utils.data import Dataset
 SHAPE = (182, 218, 182)
 
 
-def read_table(data_dir, dataset='adni'):
-    """Rows of <data_dir>/brlp/final.csv (adni) or <data_dir>/AIBL/final.csv (aibl) that have a normalized_path,
-    in table order."""
-    df = pd.read_csv(os.path.join(data_dir, {'adni': 'brlp', 'aibl': 'AIBL'}[dataset], 'final.csv'))
+def read_table(path):
+    """Rows with a normalized_path, in table order."""
+    df = pd.read_csv(path)
     return df[df['normalized_path'].notna()].reset_index(drop=True)
 
 
 class Scans(Dataset):
-    """One volume per path as {'image': float64 array}, LPS orientation."""
+    """One NIfTI volume per path, LPS orientation."""
     def __init__(self, paths):
         self.paths = list(paths)
 
@@ -37,9 +32,7 @@ class Scans(Dataset):
 
 
 def time_ordered_pairs(table, min_visits=4, max_gap=40):
-    """(earlier row, later row) for every two scans of a subject with >= min_visits scans, ordered by scan date
-    (Earliest, dd/mm/yyyy; same-day scans in table order), whose age_bin difference is within +-max_gap
-    (age_bin in half-years)."""
+    """All (earlier, later) visit pairs of the subjects with >= min_visits scans."""
     dates = pd.to_datetime(table['Earliest'], format='%d/%m/%Y')
     age = table['age_bin'].to_numpy()
     visits = {}
@@ -55,9 +48,7 @@ def time_ordered_pairs(table, min_visits=4, max_gap=40):
 
 
 class PairDataset(Dataset):
-    """The time-ordered pairs of `table` as {'image': earlier scan, 'image_1': later scan}. The deterministic start of
-    the transform (up to its first random step) runs once per scan and is kept in memory, for a share cache_rate of
-    the scans."""
+    """Visit pairs; the scans are cached in memory."""
     def __init__(self, table, transform, min_visits=4, cache_rate=1.0):
         self.pairs = time_ordered_pairs(table, min_visits)
         self.scans = CacheDataset(Scans(table['normalized_path']), transform, cache_rate=cache_rate)
@@ -79,10 +70,7 @@ def clip_percentiles(d):
 
 
 def train_transform(p_flip=0.5, crop_scale=(0.9, 1.0)):
-    """Crop to the brain (positive voxels, margin 10), clamp to the 1st-99th percentile, rescale to [0, 1], flip
-    left-right with probability p_flip, crop a box of random size (per axis between crop_scale[0] and crop_scale[1]
-    times 182 / 218 / 182, at most the brain box) at a random position, then pad with the minimum / centre-crop to
-    128^3."""
+    """Brain crop, 1st-99th percentile clip, rescale to [0, 1], random flip and crop, pad / crop to 128^3."""
     lo = tuple(int(n * crop_scale[0]) for n in SHAPE)
     hi = tuple(int(n * crop_scale[1]) for n in SHAPE)
     return mt.Compose([
@@ -97,5 +85,5 @@ def train_transform(p_flip=0.5, crop_scale=(0.9, 1.0)):
 
 
 def eval_transform():
-    """train_transform without its random parts: no flip, the crop box at 100 % (the whole brain box)."""
+    """train_transform without the random flip and crop."""
     return train_transform(p_flip=0.0, crop_scale=(1.0, 1.0))

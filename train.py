@@ -1,10 +1,4 @@
-"""Pretraining on the ADNI train split: every date-ordered pair of scans of each subject with >= 4 scans, loss of
-loss.py (contrastive + 0.2 entailment cone with the aperture detached + 1.0 hinge margin 0.1 on radius growth).
-The defaults are the paper's: AdamW, batch 128, 20 warmup epochs then cosine decay over a 400-epoch schedule,
-stopped after epoch 110. Saves <save_dir>/epoch_<N>.tar every 50 epochs and at the stop.
-
-  python train.py --data_dir <data> --save_dir <run>
-"""
+"""LH-SSL pretraining of the 3D ViT on all visit pairs of the ADNI training split."""
 import argparse
 import json
 import os
@@ -24,10 +18,10 @@ from loss import HyperbolicPairLoss
 from model import MERUViT3D, torch_setup
 
 parser = argparse.ArgumentParser()
-parser.add_argument('--data_dir', required=True, help='folder holding brlp/final.csv')
+parser.add_argument('--table', required=True, help='CSV of the ADNI scans (columns: README)')
 parser.add_argument('--save_dir', required=True)
 parser.add_argument('--epochs', type=int, default=400, help='length of the learning-rate schedule')
-parser.add_argument('--stop_epoch', type=int, default=110, help='stop after this epoch, schedule unchanged')
+parser.add_argument('--stop_epoch', type=int, default=0, help='stop after this epoch, schedule unchanged; 0 = no stop')
 parser.add_argument('--warmup_epochs', type=int, default=20)
 parser.add_argument('--batch_size', type=int, default=128)
 parser.add_argument('--lr', type=float, default=3e-4)
@@ -43,8 +37,7 @@ parser.add_argument('--seed', type=int, default=3407)
 
 
 def worker_init_fn_new(worker_id):
-    """A high-entropy seed per DataLoader worker (worker id and DDP rank mixed in) for python, numpy, torch and the
-    MONAI random transforms, which draw from their own RNGs."""
+    """Fresh seed per DataLoader worker, also for the MONAI random transforms."""
     rank = int(os.environ.get('RANK', 0)) + 1
     seed = (int.from_bytes(os.urandom(8), 'big') ^ (worker_id + rank * 1000003) ^ time.time_ns()) % (2 ** 32 - 1)
     random.seed(seed)
@@ -61,7 +54,7 @@ def main():
         json.dump(vars(args), f, indent=1)
     device = torch.device('cuda')
 
-    table = read_table(args.data_dir, 'adni')
+    table = read_table(args.table)
     table = table[table['split'] == 'train'].reset_index(drop=True)
     pairs = PairDataset(table, train_transform(args.p_flip), min_visits=4, cache_rate=args.cache_rate)
     loader = DataLoader(pairs, batch_size=args.batch_size, shuffle=True, drop_last=True,
@@ -74,13 +67,14 @@ def main():
     manifold.eps = 1e-10
     manifold.cuda()
     criterion = HyperbolicPairLoss(manifold, args.entail_weight, args.margin, args.margin_weight)
-    # bias, LayerNorm and other 1-d / 0-d parameters without weight decay
+    # no weight decay on biases, norms and scalars
     optimizer = create_optimizer_v2(model, opt='adamw', lr=args.lr, weight_decay=args.wd, filter_bias_and_bn=True,
                                     betas=(0.9, 0.95))
     steps = len(loader)
     scheduler = lr_scheduler.LambdaLR(optimizer, lambda it: (it + 1) / (args.warmup_epochs * steps))
 
-    for epoch in range(args.stop_epoch):
+    last = args.stop_epoch or args.epochs
+    for epoch in range(last):
         model.train()
         t0 = time.time()
         sums = np.zeros(6)       # loss, contrastive, entailment, margin, radius mean, radius std
@@ -102,7 +96,7 @@ def main():
               f'margin {m[3]:.4f}  logit scale {model.logit_scale.exp().item():.2f}  '
               f'radius {m[4]:.3f} (std {m[5]:.3f})  lr {scheduler.get_last_lr()[0]:.2e}  {time.time() - t0:.0f} s',
               flush=True)
-        if (epoch + 1) % 50 == 0 or epoch + 1 == args.stop_epoch:
+        if (epoch + 1) % 50 == 0 or epoch + 1 == last:
             torch.save({'model': model.state_dict(), 'epoch': epoch + 1},
                        os.path.join(args.save_dir, f'epoch_{epoch + 1:03}.tar'))
 

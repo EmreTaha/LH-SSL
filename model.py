@@ -1,6 +1,4 @@
-"""3D ViT-B/16 for 128^3 volumes. The CLS token after the final LayerNorm is projected linearly to a tangent vector at
-the origin of the Lorentz model (as in MERU, github.com/facebookresearch/meru); the loss maps it onto the hyperboloid.
-"""
+"""3D ViT-Base; the CLS token is projected by g, a bias-free linear layer, to the tangent space at the origin."""
 from functools import partial
 
 import numpy as np
@@ -10,7 +8,7 @@ from torch import nn
 
 
 def torch_setup(seed=3407):
-    """Seed, deterministic cuDNN, and full float32 matmuls / convolutions (TF32 off)."""
+    """Seed, deterministic cuDNN, no TF32."""
     torch.manual_seed(seed)
     torch.backends.cudnn.deterministic = True
     torch.backends.cudnn.benchmark = False
@@ -27,7 +25,7 @@ def sincos_1d(dim, pos):
 
 
 def sincos_3d(dim, grid_shape):
-    """Fixed sine-cosine position embedding [1 + N, dim]: a third of dim per axis, zeros for the CLS token."""
+    """Fixed 3D sine-cosine position embedding (zeros for the CLS token)."""
     h, w, d = grid_shape
     grid = np.meshgrid(np.arange(w, dtype=float), np.arange(h, dtype=float), np.arange(d, dtype=float))
     grid = np.stack(grid, axis=0).reshape([3, 1, h, w, d])
@@ -72,16 +70,12 @@ class MERUViT3D(nn.Module):
                                      for _ in range(depth)])
         self.norm = norm_layer(embed_dim)
         self.proj = nn.Linear(embed_dim, proj_dim, bias=False)
-        # curvature k = exp(curv), fixed. visual_alpha is not used (the final LayerNorm's weight, initialised to
-        # embed_dim^-0.5, sets the output scale); it is kept so the published checkpoints load with strict=True.
-        self.register_buffer('curv', torch.tensor(curv).log())
-        self.register_buffer('visual_alpha', torch.tensor(embed_dim ** -0.5).log())
-        self.logit_scale = nn.Parameter(torch.tensor(1 / 0.07).log())     # contrastive temperature = 1 / exp(.)
+        self.register_buffer('curv', torch.tensor(curv).log())                       # fixed curvature -exp(curv)
+        self.register_buffer('visual_alpha', torch.tensor(embed_dim ** -0.5).log())  # unused, kept to load checkpoints
+        self.logit_scale = nn.Parameter(torch.tensor(1 / 0.07).log())                # learned contrastive temperature
         self._init_weights(embed_dim)
 
     def _init_weights(self, embed_dim):
-        """MAE / MERU initialisation. The order of the random draws is that of the paper's runs, so a seed gives the
-        same initial weights (the Xavier draw on the patch projection is replaced by its truncated normal below)."""
         pe = sincos_3d(self.pos_embed.shape[-1], self.grid_shape)
         self.pos_embed.data.copy_(torch.from_numpy(pe).float().unsqueeze(0))
         w = self.patch_embed.proj.weight.data
@@ -89,10 +83,10 @@ class MERUViT3D(nn.Module):
         self.apply(_init_module)
         nn.init.normal_(self.cls_token, std=.02)
         nn.init.normal_(self.proj.weight, std=self.proj.weight.shape[1] ** -0.5)
-        nn.init.constant_(self.norm.weight, embed_dim ** -0.5)
+        nn.init.constant_(self.norm.weight, embed_dim ** -0.5)       # output scale at initialisation
 
     def forward_encoder(self, x, x_future):
-        """Volumes [B, 1, 128, 128, 128] -> tangent vectors at the origin [B, proj_dim], for both inputs."""
+        """Volumes [B, 1, 128, 128, 128] -> tangent vectors [B, proj_dim], for both inputs."""
         x = self.patch_embed(x)
         x_future = self.patch_embed(x_future)
         x = x + self.pos_embed[:, 1:, :]

@@ -1,21 +1,4 @@
-"""MCI -> AD conversion from the radius: Harrell's C, Uno's time-dependent AUC, per-scan ROC-AUC and PR-AUC on the
-ADNI test split and on AIBL (external test), every Cox model fitted on the ADNI train split.
-
-Cohort: subjects with an MCI scan (diagnosis 2); time 0 = their first MCI scan; event = their first AD scan
-(diagnosis 3) after it, otherwise censored at the last scan; scans before the first MCI scan and from the first AD
-scan on are not used; subjects with an AD scan at or before their first MCI scan are left out.
-  Harrell's C  first MCI scan of each subject, ordinary Cox model on the radius fitted on the train first MCI scans,
-               outcome = conversion during the whole follow-up
-  Uno's AUC    from the first MCI scan, window 1 y on ADNI and 3 y on AIBL (AIBL has no conversion within 1 y of the
-               first MCI scan); start-stop Cox model on the radius of every scan, fitted on train
-  ROC / PR     every scan that starts a follow-up interval (the first MCI scan up to the scan before the AD scan, or
-               before the last scan without conversion; of same-day scans the last), label = its 1y column on ADNI,
-               its 3y column on AIBL; score = the start-stop Cox risk
-The radius is standardised with the train statistics of each fit. Point estimate [2.5 - 97.5 % of the estimates on
---n_boot bootstrap resamples of the subjects, the Cox models fixed].
-
-  python evaluate.py --feats <dir>/adni_feats_epoch_110.npz      (AIBL: <dir>/aibl_feats_epoch_110.npz, if present)
-"""
+"""MCI -> AD conversion with a start-stop Cox model on the radius: Harrell's C, Uno's AUC, ROC-AUC, PR-AUC."""
 import argparse
 import os
 
@@ -35,7 +18,7 @@ Y = 365.25                     # days per year
 
 
 def build(df):
-    """Start-stop intervals (one per scan from the first MCI scan to conversion) and one row per subject."""
+    """Start-stop intervals, one per scan from the first MCI visit to conversion or censoring; one row per subject."""
     rows, ends = [], []
     for sub, g in df.sort_values('dt', kind='stable').groupby('subject', sort=False):
         mci = g[g['diagnosis'] == MCI]
@@ -62,7 +45,7 @@ def build(df):
 
 
 def load(fn):
-    """npz of extract.py -> intervals (with radius, y1, y3, split) and the subjects (T, converts, split)."""
+    """Intervals and subjects from an extract.py npz."""
     d = np.load(fn)
     df = pd.DataFrame({c: d[c] for c in ('subject', 'date', 'diagnosis', 'split', 'y1', 'y3', 'radius')})
     df['dt'] = pd.to_datetime(df['date'], format='%d/%m/%Y', errors='coerce')
@@ -89,7 +72,7 @@ def standardise(tr, evs, cols=('radius',)):
 
 
 def fit(f):
-    """Cox model on the radius; one interval per subject makes it an ordinary Cox model."""
+    """Cox model on the radius."""
     m = CoxTimeVaryingFitter(penalizer=0.0)
     m.fit(f[['subject', 'start', 'stop', 'event', 'radius']], id_col='subject', start_col='start', stop_col='stop',
           event_col='event')
@@ -103,13 +86,13 @@ def predict(m, f):
 
 
 def first(f, e):
-    """The first MCI scan of each subject, followed to conversion or its last scan (stop = T, event = converts)."""
+    """First MCI scan of each subject, followed to conversion or its last scan."""
     g = f[f['start'] == 0].drop(columns=['stop', 'event']).merge(e[['subject', 'T', 'converts']], on='subject')
     return g.assign(stop=g['T'].astype(float), event=g['converts'].astype(int))
 
 
 def scan_metrics(ev, ends, window, label):
-    """Uno's AUC from the first MCI scan (the interval covering time 0) and per-scan ROC-AUC / PR-AUC."""
+    """Uno's AUC from the first MCI scan; per-scan ROC-AUC and PR-AUC."""
     cur = ev[(ev['start'] <= 0) & (ev['stop'] > 0)]
     d = cur.sort_values(['subject', 'start']).groupby('subject').tail(1)[['subject', 'risk']].merge(ends, on='subject')
     out = {"Uno's AUC": uno_auc(d['T'].to_numpy(dtype=float), d['converts'].to_numpy(dtype=int),
@@ -123,7 +106,7 @@ def scan_metrics(ev, ends, window, label):
 
 
 def bootstrap(stat, n, n_boot):
-    """stat(idx) on n_boot resamples idx of range(n) with replacement, seed 0."""
+    """stat over n_boot resamples of range(n) with replacement (seed 0)."""
     rng = np.random.default_rng(0)
     return [stat(rng.integers(0, n, n)) for _ in range(n_boot)]
 
@@ -150,7 +133,7 @@ def main():
     for title, (ev, e, *_) in [('ADNI train split', (tr, tr_e))] + list(evals.items()):
         print(f'{title}: {len(e)} subjects, {int(e["converts"].sum())} converters, {len(ev)} start-stop intervals')
 
-    # start-stop Cox on every train scan; ordinary Cox on the train first MCI scans
+    # Cox models on ADNI train: start-stop on every scan, ordinary on the first MCI scan
     trs, ss = standardise(tr, [v[0] for v in evals.values()])
     m_ss = fit(trs)
     ftr, fv = standardise(first(tr, tr_e), [first(v[0], v[1]) for v in evals.values()])

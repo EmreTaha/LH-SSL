@@ -1,8 +1,4 @@
-"""Lorentz model of hyperbolic space with curvature -k (adapted from MERU, github.com/facebookresearch/meru).
-
-A point is a (time, space) vector x with -x_0^2 + |x_space|^2 = -1/k; the origin is (1/sqrt(k), 0, ..., 0).
-Inputs are float64; k is a 0-dim float64 tensor.
-"""
+"""Lorentz model with curvature -k and origin o (as in MERU). Inputs are float64."""
 import math
 
 import torch
@@ -15,17 +11,12 @@ class Lorentzv2(Lorentz):
         self.eps = 1e-8
 
     def set_k(self, k):
-        """Set the curvature KEEPING the autograd graph.
-
-        geoopt registers `k` as an nn.Parameter, so `self.k.data = ...` writes the values in place and drops the
-        graph. Dropping `k` out of `_parameters` once makes it an ordinary attribute, so assigning the live
-        `exp(curv)` tensor keeps every manifold op differentiable w.r.t. curvature.
-        """
+        """Set k without breaking its autograd graph (geoopt stores k as an nn.Parameter)."""
         self._parameters.pop('k', None)
         self.k = k
 
     def expmap0(self, x, k=None):
-        """Exponential map at the origin: tangent vectors x [B, D] (space part) -> points [B, D + 1]. From MERU."""
+        """Tangent vectors at the origin [B, D] -> points on the hyperboloid [B, D + 1]."""
         if k is None:
             k = self.k
         rc_xnorm = (k ** 0.5) * torch.sqrt(torch.sum(x * x, dim=-1).unsqueeze(-1))
@@ -35,13 +26,12 @@ class Lorentzv2(Lorentz):
         return x_lorentz
 
     def origin(self, *shape):
-        """The origin of the Lorentz manifold, repeated to shape."""
         x = torch.zeros(*shape, dtype=self.k.dtype, device=self.k.device)
         x[..., 0] = 1 / (self.k).sqrt()
         return x
 
     def inner(self, x, y, pairwise=True):
-        """Lorentzian inner products: [B, B] over all pairs if pairwise, else [B, 1] row by row. From MERU."""
+        """Lorentzian inner product; [B, B] if pairwise, else [B, 1]."""
         x_time = x[:, 0:1]
         y_time = y[:, 0:1]
         if pairwise:
@@ -51,18 +41,17 @@ class Lorentzv2(Lorentz):
         return xyl
 
     def dist(self, x, y, k=None, pairwise=True):
-        """Geodesic distances: [B, B] over all pairs if pairwise, else [B, 1] row by row. From MERU."""
+        """Geodesic distance; [B, B] if pairwise, else [B, 1]."""
         if k is None:
             k = self.k
         inner_prod = -k * self.inner(x, y, pairwise=pairwise)
-        acosh_min = 1 + max(self.eps, torch.finfo(inner_prod.dtype).eps)   # 1 + eps representable in the dtype
+        acosh_min = 1 + max(self.eps, torch.finfo(inner_prod.dtype).eps)   # 1 + eps must be representable in the dtype
         dist = torch.acosh(torch.clamp(inner_prod, min=acosh_min)) / (k ** 0.5)
         return dist
 
     @torch.inference_mode()
     def check_r(self, x):
-        """(log(B) / sqrt(k), the radius beyond which the distances of a batch of B saturate; mean and std of the
-        distance of the points x to the origin)."""
+        """log(B) / sqrt(k), and mean and std of the radius r(x) = d(o, x) (for logging)."""
         r_max = (1 / torch.sqrt(self.k)) * torch.log(torch.tensor(x.shape[0]))
         r = self.dist(self.origin(x.shape), x)
         r_avg = torch.mean(torch.diagonal(r))

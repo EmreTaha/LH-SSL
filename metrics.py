@@ -3,7 +3,7 @@ import numpy as np
 
 
 def harrell_c(time, event, risk):
-    """Over the pairs (i, j) with an event at i and time_i < time_j: the share with risk_i > risk_j (ties count 1/2)."""
+    """Harrell's C; ties in risk count 1/2."""
     time, event, risk = (np.asarray(a, dtype=float).reshape(-1) for a in (time, event, risk))
     i = event == 1
     comparable = time[i][:, None] < time[None, :]
@@ -13,7 +13,7 @@ def harrell_c(time, event, risk):
 
 
 def km_step(time, event):
-    """Kaplan-Meier estimate of P(T > t) as step arrays (times, surv); surv[k] holds on [times[k], times[k + 1])."""
+    """Kaplan-Meier estimate of P(T > t) as step arrays (times, surv)."""
     time = np.asarray(time, dtype=float).reshape(-1)
     event = np.asarray(event, dtype=int).reshape(-1)
     uniq = np.unique(time)
@@ -39,9 +39,7 @@ def left_limit(times, values, query):
 
 
 def uno_auc(time, event, risk, t_eval):
-    """IPCW time-dependent AUC at horizon t_eval (Uno et al. 2007). Cases: event at or before t_eval, each weighted
-    by 1 / G(T_i-), G = Kaplan-Meier of the censoring on the same sample; controls: event-free beyond t_eval.
-    Subjects censored before t_eval are neither."""
+    """Uno's IPCW time-dependent AUC at t_eval."""
     time = np.asarray(time, dtype=float).reshape(-1)
     event = np.asarray(event, dtype=int).reshape(-1)
     risk = np.asarray(risk, dtype=float).reshape(-1)
