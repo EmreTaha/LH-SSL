@@ -39,14 +39,13 @@ Python 3.11; `requirements.txt` pins the versions the code was run with (torch 2
 ```bash
 pip install -r requirements.txt
 python train.py   --data_dir <data> --save_dir <run>
-python extract.py --data_dir <data> --checkpoint <run>/epoch_110.tar --out_dir <run>
-python extract.py --data_dir <data> --checkpoint <run>/epoch_110.tar --out_dir <run> --dataset aibl
-python evaluate.py --feats <run>/adni_feats_epoch_110.npz
+python extract.py --data_dir <data> --checkpoint <run>/epoch_best_epoch.tar --out_dir <run>
+python extract.py --data_dir <data> --checkpoint <run>/epoch_best_epoch.tar --out_dir <run> --dataset aibl
+python evaluate.py --feats <run>/adni_feats_epoch_best_epoch.npz
 ```
 
 **train.py** — AdamW (lr 3·10⁻⁴, betas 0.9 / 0.95, weight decay 0.01, none on biases, LayerNorm and scalar
-parameters), batch 128, gradient-norm clip 3, 20 warmup epochs then cosine decay over a 400-epoch schedule, stopped
-after epoch 110 (`--stop_epoch`). Each scan is cropped to the brain (positive voxels, margin 10), clamped to its
+parameters), batch 128, gradient-norm clip 3, 20 warmup epochs then cosine decay over a 400-epoch schedule. Each scan is cropped to the brain (positive voxels, margin 10), clamped to its
 1st–99th intensity percentile and rescaled to [0, 1] (kept in memory, `--cache_rate`); then flipped left-right
 (p = 0.5), cropped to a box of random size (per axis 90–100 % of 182 / 218 / 182 voxels, at most the brain box) at a
 random position, and padded with the minimum / centre-cropped to 128³. `--seed` sets the torch seed (initial
