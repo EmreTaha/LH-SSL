@@ -41,7 +41,14 @@ The AIBL table has `earliest` (mm/dd/yyyy) instead of `Earliest`, `diagnosis` as
 All pairs of visits of the training-split subjects with at least four scans:
 
 ```console
+# LH-SSL
 python train.py --table /path/to/adni.csv --save_dir ./run
+
+# LH-SSL without the margin loss
+python train.py --table /path/to/adni.csv --save_dir ./run --margin_weight 0
+
+# MERU (no stop-gradient on the half-aperture, no margin loss)
+python train.py --table /path/to/adni.csv --save_dir ./run --no-sg --margin_weight 0
 ```
 
 ## Evaluation

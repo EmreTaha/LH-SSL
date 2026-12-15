@@ -30,7 +30,9 @@ parser.add_argument('--grad_clip', type=float, default=3.0, help='max gradient n
 parser.add_argument('--p_flip', type=float, default=0.5)
 parser.add_argument('--entail_weight', type=float, default=0.2)
 parser.add_argument('--margin', type=float, default=0.1)
-parser.add_argument('--margin_weight', type=float, default=1.0)
+parser.add_argument('--margin_weight', type=float, default=1.0, help='0 = no margin loss')
+parser.add_argument('--sg', action=argparse.BooleanOptionalAction, default=True,
+                    help='stop-gradient on the half-aperture; --no-sg = MERU')
 parser.add_argument('--cache_rate', type=float, default=1.0, help='share of the scans kept in memory')
 parser.add_argument('--num_workers', type=int, default=6)
 parser.add_argument('--seed', type=int, default=3407)
@@ -66,7 +68,7 @@ def main():
     manifold = Lorentzv2(k=torch.tensor(1.0).double())
     manifold.eps = 1e-10
     manifold.cuda()
-    criterion = HyperbolicPairLoss(manifold, args.entail_weight, args.margin, args.margin_weight)
+    criterion = HyperbolicPairLoss(manifold, args.entail_weight, args.margin, args.margin_weight, args.sg)
     # no weight decay on biases, norms and scalars
     optimizer = create_optimizer_v2(model, opt='adamw', lr=args.lr, weight_decay=args.wd, filter_bias_and_bn=True,
                                     betas=(0.9, 0.95))

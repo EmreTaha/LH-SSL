@@ -1,16 +1,18 @@
-"""LH-SSL loss on visit pairs: L_NCE + 0.2 L_ent + L_margin, with a stop-gradient on the half-aperture (float64)."""
+"""LH-SSL loss on visit pairs: L_NCE + 0.2 L_ent + L_margin, sg = stop-gradient on the half-aperture (float64).
+sg=False and margin_weight=0 give the MERU loss."""
 import torch
 import torch.nn.functional as F
 from torch import nn
 
 
 class HyperbolicPairLoss(nn.Module):
-    def __init__(self, manifold, entail_weight=0.2, margin=0.1, margin_weight=1.0):
+    def __init__(self, manifold, entail_weight=0.2, margin=0.1, margin_weight=1.0, sg=True):
         super().__init__()
         self.manifold = manifold
         self.entail_weight = entail_weight
         self.margin = margin
         self.margin_weight = margin_weight
+        self.sg = sg
 
     def oxy_angle(self, x, y):
         """Exterior angle at x of the triangle (o, x, y)."""
@@ -41,9 +43,11 @@ class HyperbolicPairLoss(nn.Module):
         contrastive_loss = (F.cross_entropy(x_logits * logit_scale, labels) +
                             F.cross_entropy(x_logits.t() * logit_scale, labels)) / 2
 
-        # entailment loss with a stop-gradient on the half-aperture
+        # entailment loss; without sg, the half-aperture pulls x toward the origin (radius collapse)
         angles = self.oxy_angle(x_lorentz, x_future_lorentz)
-        half_apertures = self.half_aperture(x_lorentz).detach()
+        half_apertures = self.half_aperture(x_lorentz)
+        if self.sg:
+            half_apertures = half_apertures.detach()
         entailment_loss = F.relu(angles - half_apertures).mean()
 
         # margin loss: the later visit at least `margin` further from the origin
